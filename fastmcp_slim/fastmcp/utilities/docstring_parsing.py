@@ -85,7 +85,7 @@ def _trim_section_tail(description: str) -> str:
     with that section appended to the preceding parameter description. Those
     headings are sections, not parameter text, so cut the description there.
     Only unindented known section headings count; prose such as ``Rules:`` is
-    kept.
+    kept. Returns an empty string when the heading starts the text.
     """
     lines = description.splitlines()
     for index, line in enumerate(lines):
@@ -97,9 +97,7 @@ def _trim_section_tail(description: str) -> str:
             name in _SECTION_ADMONITIONS
             or name.removesuffix("s") in _SECTION_ADMONITIONS
         ):
-            trimmed = "\n".join(lines[:index]).rstrip()
-            if trimmed:
-                return trimmed
+            return "\n".join(lines[:index]).rstrip()
     return description
 
 
@@ -148,7 +146,9 @@ def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
                 for param in section.value:
                     param_description = param.description
                     if parser == "sphinx":
-                        param_description = _trim_section_tail(param_description)
+                        param_description = (
+                            _trim_section_tail(param_description) or param_description
+                        )
                     parameters[param.name] = param_description
                 found_structured_section = True
             elif section.kind == DocstringSectionKind.admonition:
@@ -161,6 +161,8 @@ def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
 
         if parameters or found_structured_section:
             description = "\n\n".join(p for p in description_parts if p).strip() or None
+            if parser == "sphinx" and description is not None:
+                description = _trim_section_tail(description) or None
             result = ParsedDocstring(description=description, parameters=parameters)
             if len(parameters) > best_param_count:
                 best, best_param_count = result, len(parameters)

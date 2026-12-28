@@ -233,6 +233,34 @@ class TestSphinxStyle:
             "b": "The second number.",
         }
 
+    def test_section_before_params_keeps_summary_description(self):
+        def fn(query: str) -> str:
+            """Search the index.
+
+            Example:
+                fn("fastmcp")
+
+            :param query: Text to search for.
+            """
+            return query
+
+        parsed = parse_docstring(fn)
+        assert parsed.description == "Search the index."
+        assert parsed.parameters == {"query": "Text to search for."}
+
+    def test_section_only_description_is_dropped(self):
+        def fn(query: str) -> str:
+            """Example:
+                fn("fastmcp")
+
+            :param query: Text to search for.
+            """
+            return query
+
+        parsed = parse_docstring(fn)
+        assert parsed.description is None
+        assert parsed.parameters == {"query": "Text to search for."}
+
 
 class TestEdgeCases:
     """Unusual, malformed, or partially-correct docstrings."""
