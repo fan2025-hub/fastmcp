@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import re
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
@@ -589,6 +590,48 @@ def _path_argument_name(route: HTTPRoute, parameter_name: str) -> str:
     return parameter_name
 
 
+def _coerce_json_template_value(value: Any, schema: dict[str, Any]) -> Any:
+    """Coerce a URI-template string to the JSON type its schema declares.
+
+    Resource template parameters always arrive as strings. A path parameter
+    declared with JSON `content` is serialized as JSON in the path, so an
+    `integer` schema would otherwise send the quoted string `"42"` instead of
+    the number `42`.
+    """
+    if not isinstance(value, str):
+        return value
+    schema_type = schema.get("type")
+    if isinstance(schema_type, list):
+        schema_type = next((t for t in schema_type if t != "null"), None)
+    if schema_type not in {"integer", "number", "boolean", "null", "object", "array"}:
+        return value
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return value
+    if schema_type == "integer":
+        return (
+            parsed
+            if isinstance(parsed, int) and not isinstance(parsed, bool)
+            else value
+        )
+    if schema_type == "number":
+        if (
+            isinstance(parsed, int | float)
+            and not isinstance(parsed, bool)
+            and math.isfinite(parsed)
+        ):
+            return parsed
+        return value
+    if schema_type == "boolean":
+        return parsed if isinstance(parsed, bool) else value
+    if schema_type == "null":
+        return None if parsed is None else value
+    if schema_type == "object":
+        return parsed if isinstance(parsed, dict) else value
+    return parsed if isinstance(parsed, list) else value
+
+
 class OpenAPIResourceTemplate(ResourceTemplate):
     """Resource template implementation for OpenAPI endpoints."""
 
@@ -637,14 +680,18 @@ class OpenAPIResourceTemplate(ResourceTemplate):
                 continue
             argument_name = _path_argument_name(self._route, parameter.name)
             if parameter.name in params:
-                arguments[argument_name] = params[parameter.name]
-                continue
-            # The matcher keys params by the sanitized group name; try that
-            # for parameter names the URI grammar allows but Python does not
-            # (e.g. `{$top}` matches as `_top`).
-            normalized_name = template_param_key(parameter.name)
-            if normalized_name in params:
-                arguments[argument_name] = params[normalized_name]
+                value = params[parameter.name]
+            else:
+                # The matcher keys params by the sanitized group name; try that
+                # for parameter names the URI grammar allows but Python does not
+                # (e.g. `{$top}` matches as `_top`).
+                normalized_name = template_param_key(parameter.name)
+                if normalized_name not in params:
+                    continue
+                value = params[normalized_name]
+            if parameter.content_type and _is_json_media_type(parameter.content_type):
+                value = _coerce_json_template_value(value, parameter.schema_)
+            arguments[argument_name] = value
 
         return OpenAPIResource(
             client=self._client,
